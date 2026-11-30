@@ -1,0 +1,24 @@
+# Site Benny's — règles Apache (installation locale sous Laragon ; ignoré sur Vercel, voir vercel.json)
+
+Options -Indexes
+DirectoryIndex index.php
+
+# En ligne : redirige toujours vers HTTPS (ignoré en local : localhost, *.test, *.local).
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
+    RewriteCond %{HTTP_HOST} !\.(test|local)(:\d+)?$ [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+# Le fichier de configuration et ses fichiers temporaires ne sont jamais servis.
+<FilesMatch "^(config\.php|config\.php\.tmp.*)$">
+    Require all denied
+</FilesMatch>
+
+# Fichiers cachés (.git, .env…), fichiers de travail et archives.
+<FilesMatch "^\.|\.(sql|md|log|bak|zip)$">
+    Require all denied
+</FilesMatch>

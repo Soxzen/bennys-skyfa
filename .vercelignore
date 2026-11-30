@@ -1,0 +1,9 @@
+# Jamais envoyé sur Vercel
+config.php
+config.php.tmp*
+docs/
+.git/
+.vscode/
+*.log
+*.bak
+*.zip

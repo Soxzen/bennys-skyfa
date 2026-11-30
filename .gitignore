@@ -1,0 +1,6 @@
+# Secrets locaux (Laragon) : jamais dans le dépôt
+config.php
+config.php.tmp*
+.vercel/
+.env*
+*.log
