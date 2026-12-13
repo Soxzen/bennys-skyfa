@@ -23,15 +23,12 @@
  *     Dépenses = contrats « on paie » payés + dépenses fixes et exceptionnelles payées + dons.
  *     Seul ce qui est coché « payé » compte, dans la semaine où c'est coché.
  *   - A = solde final de la semaine précédente ; B = A + recettes − dépenses ;
- *     C = B + dépenses (palier de plafond) ; D = B − salaires versés ;
- *     E = D × taux du palier lu sur D (0 si D ≤ 0), un seul taux sur toute la base ;
- *     un palier d'impôt se lit « jusqu'à » : c'est le plus petit seuil ≥ D qui
- *     s'applique (10 000 → 5 %, 25 000 → 10 % : D = 20 000 est imposé à 10 %) ;
- *     au-delà du dernier seuil, c'est le taux du dernier palier ;
- *     F = D − E. Le surplus au-delà du plafond reste dans le compte.
- *   - Plafonds : lus « à partir de » (plus grand seuil ≤ C). Sous le premier seuil
- *     de plafond : plus petite tranche. Aucun palier de plafond : pas de plafond.
- *     Aucun palier d'impôt : 0 %.
+ *     C = base du plafond (par défaut B + dépenses) ; D = B − salaires versés ;
+ *     E = total des impôts ; F = D − E. Le surplus au-delà du plafond reste
+ *     dans le compte.
+ *   - Impôts, base et lecture du plafond, champs du formulaire d'impôts :
+ *     entièrement paramétrables depuis le site (voir TaxRules). Une semaine
+ *     applique les règles en vigueur à sa fin, sauf choix contraire.
  *   - Une semaine clôturée garde ses réglages de l'époque (settings_snapshot) et
  *     ses montants figés. Rouverte, elle se recalcule avec ces mêmes réglages,
  *     sauf si l'on choisit de reprendre les réglages actuels.
@@ -258,8 +255,8 @@ final class Compta
     // Réglages utilisés par le calcul (actuels ou figés)
     // =========================================================================
 
-    /** Réglages actuels : grades, niveaux, paliers, quota journalier, malus. */
-    public static function liveParams(): array
+    /** Réglages actuels : grades, niveaux, règles fiscales, paliers, quota journalier, malus. */
+    public static function liveParams(?array $week = null): array
     {
         $grades = [];
         foreach (Database::fetchAll(
@@ -285,10 +282,7 @@ final class Compta
         foreach (Organization::levels() as $l) {
             $levels[(int) $l['id']] = (string) $l['name'];
         }
-        $tax = [];
-        foreach (self::taxBrackets() as $b) {
-            $tax[] = ['threshold' => (int) $b['threshold_min'], 'rate' => (float) $b['rate_percent']];
-        }
+        [$regime, $source] = $week !== null ? TaxRules::forWeek($week) : [TaxRules::inForceAt(now()), 'auto'];
         $cap = [];
         foreach (self::capBrackets() as $b) {
             $values = [];
@@ -300,7 +294,13 @@ final class Compta
         return [
             'grades'        => $grades,
             'levels'        => $levels,
-            'tax'           => $tax,
+            'fiscal'        => $regime !== null ? $regime['config'] : TaxRules::emptyConfig(),
+            'regime'        => [
+                'id'             => $regime !== null ? (int) $regime['id'] : null,
+                'name'           => $regime !== null ? (string) $regime['name'] : 'Aucune règle enregistrée',
+                'effective_from' => $regime['effective_from'] ?? null,
+                'source'         => $source,
+            ],
             'cap'           => $cap,
             'daily_quota'   => Hours::quotaMinutes(),
             'malus_enabled' => Hours::malusEnabled(),
@@ -312,8 +312,8 @@ final class Compta
     /** Réglages qui s'appliquent à une semaine : figés si elle a déjà été clôturée, sinon actuels. */
     public static function params(array $week): array
     {
-        $live = self::liveParams();
         if (!empty($week['settings_snapshot'])) {
+            $live = self::liveParams();
             $snap = json_decode((string) $week['settings_snapshot'], true);
             if (is_array($snap) && isset($snap['grades'])) {
                 // Grades et niveaux créés depuis : réglages actuels pour eux.
@@ -327,12 +327,21 @@ final class Compta
                 }
                 $snap['grades'] = $grades;
                 $snap['levels'] = $levels;
-                $snap['tax'] ??= [];
                 $snap['cap'] ??= [];
+                // Semaines clôturées avant les règles paramétrables : un impôt lu « jusqu'à » sur D.
+                if (!isset($snap['fiscal'])) {
+                    $snap['fiscal'] = TaxRules::legacyConfig((array) ($snap['tax'] ?? []));
+                    $snap['regime'] = ['id' => null, 'name' => 'Règles de l\'époque (paliers d\'impôt sur D)', 'effective_from' => null, 'source' => 'frozen'];
+                }
+                $snap['fiscal'] = TaxRules::hydrate($snap['fiscal']);
+                $snap['regime'] = (array) ($snap['regime'] ?? []) + ['id' => null, 'name' => 'Règles de l\'époque', 'effective_from' => null];
+                $snap['regime']['source'] = 'frozen';
+                unset($snap['tax']);
                 $snap['frozen'] = true;
                 return $snap;
             }
         }
+        $live = self::liveParams($week);
         $live['frozen'] = false;
         return $live;
     }
@@ -340,13 +349,6 @@ final class Compta
     // =========================================================================
     // Paliers d'impôt et de plafond
     // =========================================================================
-
-    public static function taxBrackets(bool $deleted = false): array
-    {
-        return Database::fetchAll(
-            'SELECT * FROM tax_brackets WHERE deleted_at IS ' . ($deleted ? 'NOT NULL' : 'NULL') . ' ORDER BY threshold_min, id'
-        );
-    }
 
     /** Paliers de plafond avec 'values' => [level_id => montant|null]. */
     public static function capBrackets(bool $deleted = false): array
@@ -371,44 +373,13 @@ final class Compta
     }
 
     /**
-     * Palier d'impôt lu sur D, en « jusqu'à » : le plus petit seuil ≥ D.
-     * Au-delà du dernier seuil : le palier le plus haut. Aucun palier : null (0 %).
+     * Palier de plafond lu sur la base du plafond, selon les règles fiscales
+     * (« à partir de » ou « jusqu'à », et ce qu'on fait hors barème).
+     * Aucun palier configuré : null (pas de plafond).
      */
-    public static function pickTax(array $tax, int $base): ?array
+    public static function pickCap(array $params, int $base): ?array
     {
-        $found = null;
-        $highest = null;
-        foreach ($tax as $b) {
-            if ($highest === null || $b['threshold'] > $highest['threshold']) {
-                $highest = $b;
-            }
-            if ($b['threshold'] >= $base && ($found === null || $b['threshold'] < $found['threshold'])) {
-                $found = $b;
-            }
-        }
-        return $found ?? $highest;
-    }
-
-    /**
-     * Palier de plafond lu sur C : plus grand seuil ≤ C. Sous le premier seuil,
-     * la plus petite tranche. Aucun palier configuré : null (pas de plafond).
-     */
-    public static function pickCap(array $cap, int $base): ?array
-    {
-        if ($cap === []) {
-            return null;
-        }
-        $found = null;
-        $lowest = null;
-        foreach ($cap as $b) {
-            if ($lowest === null || $b['threshold'] < $lowest['threshold']) {
-                $lowest = $b;
-            }
-            if ($b['threshold'] <= $base && ($found === null || $b['threshold'] >= $found['threshold'])) {
-                $found = $b;
-            }
-        }
-        return $found ?? $lowest;
+        return TaxRules::pickCap($params['fiscal']['cap'] ?? TaxRules::defaultCap(), $params['cap'], $base, array_keys($params['levels']));
     }
 
     public static function canManageBrackets(): bool
@@ -430,45 +401,6 @@ final class Compta
             $errors['threshold_min'] = 'Indique le seuil (un nombre entier, 0 pour « dès le premier dollar »).';
         }
         return $threshold;
-    }
-
-    /** Ajoute (id 0) ou modifie un palier d'impôt. */
-    public static function saveTaxBracket(array $actor, int $id, array $post): string
-    {
-        self::assertBrackets();
-        $errors = [];
-        $threshold = self::thresholdInput($post, $errors);
-        $rate = self::parseRate((string) ($post['rate_percent'] ?? ''));
-        if ($rate === null) {
-            $errors['rate_percent'] = 'Indique un taux entre 0 et 100 (ex. 10 ou 12,5).';
-        }
-        if ($threshold !== null && Database::value(
-            'SELECT COUNT(*) FROM tax_brackets WHERE deleted_at IS NULL AND threshold_min = ? AND id <> ?',
-            [$threshold, $id]
-        )) {
-            $errors['threshold_min'] = 'Un palier d\'impôt a déjà ce seuil : deux paliers ne peuvent pas avoir le même seuil.';
-        }
-        if ($errors !== []) {
-            throw new FormError($errors);
-        }
-        $now = now();
-        if ($id === 0) {
-            Database::query('INSERT INTO tax_brackets (threshold_min, rate_percent, created_at) VALUES (?, ?, ?)', [$threshold, $rate, $now]);
-            $id = Database::lastId();
-            ActivityLog::record('compta.tax_bracket_add', 'tax_brackets', $id, null, ['threshold_min' => $threshold, 'rate_percent' => $rate],
-                'Palier d\'impôt ajouté : jusqu\'à ' . fmt_amount($threshold) . ', ' . self::fmtRate($rate));
-            return 'Palier d\'impôt ajouté.';
-        }
-        $old = Database::fetch('SELECT * FROM tax_brackets WHERE id = ? AND deleted_at IS NULL', [$id]);
-        if ($old === null) {
-            throw new DomainException('Palier introuvable.');
-        }
-        Database::query('UPDATE tax_brackets SET threshold_min = ?, rate_percent = ?, updated_at = ? WHERE id = ?', [$threshold, $rate, $now, $id]);
-        ActivityLog::record('compta.tax_bracket_edit', 'tax_brackets', $id,
-            ['threshold_min' => (int) $old['threshold_min'], 'rate_percent' => (float) $old['rate_percent']],
-            ['threshold_min' => $threshold, 'rate_percent' => $rate],
-            'Palier d\'impôt modifié : jusqu\'à ' . fmt_amount($threshold) . ', ' . self::fmtRate($rate));
-        return 'Palier d\'impôt modifié.';
     }
 
     /** Ajoute (id 0) ou modifie un palier de plafond (une valeur par niveau, vide = pas de plafond). */
@@ -542,7 +474,7 @@ final class Compta
         return $out;
     }
 
-    /** Met un palier à la corbeille ($kind : tax | cap). */
+    /** Met un palier de plafond à la corbeille ($kind : cap ; « tax » : ancien barème). */
     public static function deleteBracket(array $actor, string $kind, int $id): string
     {
         self::assertBrackets();
@@ -655,8 +587,24 @@ final class Compta
         ];
     }
 
-    /** Compte de début de semaine (A) et son origine. */
+    /** Le compte de début (A) a-t-il été saisi à la main pour cette semaine ? */
+    public static function openingForced(array $week): bool
+    {
+        return ($week['opening_balance_forced'] ?? null) !== null;
+    }
+
+    /** Compte de début de semaine (A) et son origine (saisie manuelle prioritaire). */
     private static function openingBalance(array $week): array
+    {
+        [$auto, $source, $prev] = self::openingBalanceAuto($week);
+        if (self::openingForced($week)) {
+            return [(int) $week['opening_balance_forced'], 'manual', $prev];
+        }
+        return [$auto, $source, $prev];
+    }
+
+    /** Compte de début calculé automatiquement (sans la saisie manuelle). */
+    public static function openingBalanceAuto(array $week): array
     {
         $prev = self::previous($week);
         if ($prev === null) {
@@ -720,8 +668,9 @@ final class Compta
         if (self::realApplied($week)) {
             $B = (int) $week['real_balance'];
         }
-        $C = $B + $money['expenses'];
-        $capBracket = self::pickCap($params['cap'], $C);
+        // Base du plafond (C) : paramétrable, lue avant les salaires et les impôts.
+        $C = TaxRules::evaluate($params['fiscal']['cap']['base'], self::componentValues($money, $A, self::realApplied($week) ? $B - ($A + $money['revenue'] - $money['expenses']) : 0));
+        $capBracket = self::pickCap($params, $C);
 
         // --- Personnes ---------------------------------------------------------
         $cids = self::weekPeopleIds($id, $from, $to);
@@ -975,11 +924,11 @@ final class Compta
         }
         uasort($rows, fn ($a, $b) => [$a['grade_position'], $a['name']] <=> [$b['grade_position'], $b['name']]);
 
-        $A = (int) $week['opening_balance'];
+        $A = self::openingForced($week) ? (int) $week['opening_balance_forced'] : (int) $week['opening_balance'];
         $B = (int) $week['balance_theoretical'];
         $C = (int) $week['cap_base'];
-        $capBracket = self::pickCap($params['cap'], $C);
-        $result = self::finish($week, $params, $money, $A, 'frozen', self::previous($week), $B, $C, $capBracket, $rows);
+        $capBracket = self::pickCap($params, $C);
+        $result = self::finish($week, $params, $money, $A, self::openingForced($week) ? 'manual' : 'frozen', self::previous($week), $B, $C, $capBracket, $rows);
         // Valeurs figées : elles font foi même si un calcul refait donnerait autre chose.
         $result['D'] = (int) $week['balance_after_salaries'];
         $result['tax_rate'] = $week['tax_rate'] === null ? null : (float) $week['tax_rate'];
@@ -987,9 +936,22 @@ final class Compta
         $result['F'] = (int) $week['final_balance'];
         $result['salaries_paid'] = (int) $week['salaries_paid'];
         $result['surplus'] = (int) $week['salaries_surplus'];
+        // Détail des impôts figé à la clôture ; avant les règles paramétrables : une seule ligne.
+        $detail = !empty($week['tax_detail']) ? json_decode((string) $week['tax_detail'], true) : null;
+        if (is_array($detail)) {
+            $result['taxes'] = $detail;
+        } elseif (array_sum(array_column($result['taxes'], 'amount')) !== $result['E']) {
+            $result['taxes'] = [[
+                'key' => 'legacy', 'name' => 'Impôt', 'base' => $result['D'], 'lookup_base' => $result['D'], 'taxed_base' => $result['D'],
+                'bracket' => null, 'outside' => false, 'rate' => $result['tax_rate'], 'slices' => [], 'fixed' => 0, 'raw' => 0,
+                'amount' => $result['E'], 'notes' => ['valeur figée à la clôture'],
+            ]];
+        }
+        $result['values']['taxes_total'] = $result['E'];
         $result['kpi']['tax'] = $result['E'];
         $result['kpi']['final'] = $result['F'];
         $result['kpi']['variation'] = $result['F'] - $A;
+        $result['kpi_fields'] = self::kpiFields($params, $result['values']);
         // L'écart se mesure sur B (solde théorique : avant salaires et impôt), c'est ce que montre le compte en jeu.
         return $result;
     }
@@ -998,6 +960,31 @@ final class Compta
     public static function realApplied(array $week): bool
     {
         return $week['real_balance'] !== null && ($week['real_balance_reason'] ?? null) !== null;
+    }
+
+    /** Montants de la semaine utilisables dans les bases (avant salaires et impôts). */
+    public static function componentValues(array $money, int $A, int $cashError): array
+    {
+        return [
+            'A'             => $A,
+            'invoices'      => (int) $money['invoices'],
+            'contracts_in'  => (int) $money['contracts_in'],
+            'cash_error'    => $cashError,
+            'contracts_out' => (int) $money['contracts_out'],
+            'fixed'         => (int) $money['fixed'],
+            'exceptional'   => (int) $money['exceptional'],
+            'donations'     => (int) $money['donations'],
+        ];
+    }
+
+    /** Champs du formulaire d'impôts : [[label, hint, value, base], …]. */
+    public static function kpiFields(array $params, array $values): array
+    {
+        $out = [];
+        foreach ($params['fiscal']['kpi'] as $k) {
+            $out[] = ['label' => $k['label'], 'hint' => $k['hint'] !== '' ? $k['hint'] : TaxRules::describeBase($k['base']), 'value' => TaxRules::evaluate($k['base'], $values), 'base' => $k['base']];
+        }
+        return $out;
     }
 
     /** Termine le calcul : salaires versés, D, impôt, F, KPI. */
@@ -1023,10 +1010,14 @@ final class Compta
             }
         }
         $D = $B - $paid;
-        $taxBracket = $D > 0 ? self::pickTax($params['tax'], $D) : null;
-        $rate = $taxBracket['rate'] ?? 0.0;
-        $E = $D > 0 ? (int) round($D * $rate / 100) : 0;
+        // Impôts : bases, barèmes et modes de lecture paramétrables (TaxRules).
+        $cashError = self::realApplied($week) ? (int) $week['real_balance'] - ($A + $money['revenue'] - $money['expenses']) : 0;
+        $values = self::componentValues($money, $A, $cashError) + ['salaries_dir' => $dir, 'salaries_staff' => $staff];
+        [$E, $taxes] = TaxRules::computeAll($params['fiscal'], $values);
+        $values['taxes_total'] = $E;
         $F = $D - $E;
+        $single = count($taxes) === 1 ? $taxes[0] : null;
+        $taxBracket = $single !== null && $single['bracket'] !== null ? ['threshold' => $single['bracket']['threshold'], 'rate' => $single['rate']] : null;
 
         return [
             'week'          => $week,
@@ -1043,7 +1034,11 @@ final class Compta
             'surplus'       => $surplus,
             'D'             => $D,
             'tax_bracket'   => $taxBracket,
-            'tax_rate'      => $D > 0 ? (float) $rate : null,
+            // Taux affiché : celui de l'impôt quand il n'y en a qu'un, sinon aucun (voir le détail).
+            'tax_rate'      => $single !== null && $single['rate'] !== null ? (float) $single['rate'] : null,
+            'taxes'         => $taxes,
+            'values'        => $values,
+            'kpi_fields'    => self::kpiFields($params, $values),
             'E'             => $E,
             'F'             => $F,
             // Écart : solde réel − solde théorique calculé (A + recettes − dépenses), même si le réel a été appliqué.
@@ -1166,6 +1161,55 @@ final class Compta
         return $apply
             ? 'Solde réel appliqué : B = ' . self::fmtSigned((int) $week['real_balance']) . '. Salaires plafonnés, impôt et solde final sont recalculés à partir de ce montant.'
             : 'Retour au solde théorique calculé.';
+    }
+
+    /**
+     * Modifie (ou remet en automatique) le compte de début de semaine A.
+     * Par défaut, A suit le solde final de la semaine précédente ; une saisie
+     * manuelle (motif obligatoire) le remplace. Valeur vide = retour au calcul.
+     */
+    public static function setOpeningBalance(array $actor, int $weekId, string $raw, string $reason): string
+    {
+        $week = self::week($weekId) ?? throw new DomainException('Semaine introuvable.');
+        self::assertEditable($week);
+        if (!Permissions::can('compta.force_amount')) {
+            throw new DomainException('Ton grade ne te permet pas de modifier le compte de début de semaine.');
+        }
+        $old = self::openingForced($week) ? (int) $week['opening_balance_forced'] : null;
+        $oldReason = $week['opening_balance_reason'] ?? null;
+        if (trim($raw) === '') {
+            $value = null;
+            $reason = null;
+        } else {
+            $value = self::parseSigned($raw);
+            if ($value === null) {
+                throw new FormError(['opening_balance_forced' => 'Un nombre entier (ex. 1 230 515), ou vide pour revenir au calcul.']);
+            }
+            $reason = trim($reason);
+            if ($reason === '') {
+                throw new FormError(['opening_reason' => 'Le motif est obligatoire.']);
+            }
+            if (mb_strlen($reason) > 500) {
+                throw new FormError(['opening_reason' => '500 caractères au maximum.']);
+            }
+        }
+        if ($old === $value && $oldReason === $reason) {
+            return 'Aucun changement.';
+        }
+        Database::query('UPDATE weeks SET opening_balance_forced = ?, opening_balance_reason = ?, updated_at = ? WHERE id = ?', [$value, $reason, now(), $weekId]);
+        self::forget();
+        $auto = self::openingBalanceAuto($week)[0];
+        ActivityLog::record('compta.opening_balance', 'weeks', $weekId,
+            ['opening_balance_forced' => $old, 'opening_balance_reason' => $oldReason],
+            ['opening_balance_forced' => $value, 'opening_balance_reason' => $reason],
+            $value === null
+                ? 'Compte de début (' . self::shortLabel($week) . ') : retour au calcul (' . self::fmtSigned($auto) . ')'
+                : 'Compte de début (' . self::shortLabel($week) . ') modifié : ' . self::fmtSigned($value) . ' au lieu de ' . self::fmtSigned($auto),
+            $reason
+        );
+        return $value === null
+            ? 'Compte de début remis en automatique : ' . self::fmtSigned($auto) . '.'
+            : 'Compte de début modifié : A = ' . self::fmtSigned($value) . '. Toute la semaine est recalculée à partir de ce montant.';
     }
 
     /** Ligne de salaire d'un personnage pour la semaine (créée vide si besoin). */
@@ -2069,11 +2113,36 @@ final class Compta
         if ($r['params']['cap'] === []) {
             $out[] = ['level' => 'warn', 'text' => 'Aucun palier de plafond configuré : les salaires ne sont pas plafonnés.', 'items' => []];
         }
-        if ($r['params']['tax'] === []) {
-            $out[] = ['level' => 'warn', 'text' => 'Aucun palier d\'impôt configuré : l\'impôt vaut 0.', 'items' => []];
+        $fiscal = $r['params']['fiscal'];
+        $regime = $r['params']['regime'] ?? [];
+        $activeTaxes = array_filter($fiscal['taxes'], fn ($t) => $t['enabled']);
+        if ($activeTaxes === []) {
+            $out[] = ['level' => 'warn', 'text' => 'Aucun impôt actif dans les règles fiscales « ' . ($regime['name'] ?? '?') . ' » : l\'impôt vaut 0.', 'items' => []];
+        } else {
+            $items = [];
+            foreach ($r['taxes'] as $d) {
+                $items[] = $d['name'] . ' : ' . fmt_amount((int) $d['amount']) . ' (base ' . self::fmtSigned((int) $d['base']) . ')';
+            }
+            $out[] = ['level' => 'ok', 'text' => 'Impôts calculés avec les règles « ' . ($regime['name'] ?? '?') . ' »'
+                . (($regime['source'] ?? '') === 'forced' ? ' (choisies pour cette semaine)' : (($regime['source'] ?? '') === 'frozen' ? ' (règles de l\'époque)' : '')) . '.', 'items' => $items];
+        }
+        if (($regime['source'] ?? '') === 'missing_forced') {
+            $out[] = ['level' => 'warn', 'text' => 'Les règles fiscales choisies pour cette semaine ont été supprimées : la semaine applique celles en vigueur à sa fin.', 'items' => []];
+        }
+        if (($regime['source'] ?? '') === 'none') {
+            $out[] = ['level' => 'warn', 'text' => 'Aucune règle fiscale en vigueur à la fin de cette semaine : pas d\'impôt, plafond lu sur C.', 'items' => []];
+        }
+        if (empty($r['params']['frozen'])) {
+            $changed = TaxRules::changedDuring($week);
+            if ($changed !== null && ($regime['source'] ?? '') === 'auto') {
+                $out[] = ['level' => 'warn', 'text' => 'Les règles « ' . $changed['name'] . ' » sont entrées en vigueur pendant cette semaine (' . fmt_datetime($changed['effective_from']) . ') : la semaine entière les applique. Tu peux en choisir d\'autres dans le calcul de la semaine.', 'items' => []];
+            }
         }
         if ($r['D'] < 0) {
             $out[] = ['level' => 'warn', 'text' => 'Le solde après frais et salaires est négatif (' . self::fmtSigned($r['D']) . ').', 'items' => []];
+        }
+        if ($r['a_source'] === 'manual') {
+            $out[] = ['level' => 'warn', 'text' => 'Compte de début saisi à la main : ' . self::fmtSigned($r['A']) . ' au lieu de ' . self::fmtSigned(self::openingBalanceAuto($week)[0]) . ' calculés.', 'items' => [(string) ($week['opening_balance_reason'] ?? '')]];
         }
         if ($r['a_source'] === 'provisional') {
             $out[] = ['level' => 'error', 'text' => 'Le compte de début de semaine est provisoire : la semaine précédente est rouverte.', 'items' => []];
@@ -2220,11 +2289,11 @@ final class Compta
             Database::query(
                 "UPDATE weeks SET status = 'closed', opening_balance = ?, total_revenue = ?, total_expenses = ?, balance_theoretical = ?,
                     cap_base = ?, salaries_paid = ?, salaries_surplus = ?, balance_after_salaries = ?, tax_rate = ?, tax_amount = ?,
-                    final_balance = ?, settings_snapshot = ?, closed_at = ?, closed_by = ?, updated_at = ?
+                    final_balance = ?, settings_snapshot = ?, tax_detail = ?, closed_at = ?, closed_by = ?, updated_at = ?
                  WHERE id = ?",
                 [
-                    $r['A'], $r['money']['revenue'], $r['money']['expenses'], $r['B'], $r['C'], $r['salaries_paid'], $r['surplus'],
-                    $r['D'], $r['tax_rate'], $r['E'], $r['F'], $snapshot, $now, (int) $actor['id'], $now, $weekId,
+                    self::openingForced($week) ? self::openingBalanceAuto($week)[0] : $r['A'], $r['money']['revenue'], $r['money']['expenses'], $r['B'], $r['C'], $r['salaries_paid'], $r['surplus'],
+                    $r['D'], $r['tax_rate'], $r['E'], $r['F'], $snapshot, json_encode($r['taxes'], JSON_UNESCAPED_UNICODE), $now, (int) $actor['id'], $now, $weekId,
                 ]
             );
             ActivityLog::record('compta.close', 'weeks', $weekId, ['status' => 'verifying'],

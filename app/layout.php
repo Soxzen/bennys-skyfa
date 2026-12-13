@@ -84,6 +84,7 @@ function render_topbar(array $account, string $current = ''): void
         $compta = [];
         if (Permissions::can('compta.view')) {
             $compta[] = ['compta', 'Semaine', url('compta/'), 0, '', 'dollar'];
+            $compta[] = ['taxes', 'Impôts', url('compta/impots.php'), 0, '', 'percent'];
         }
         if (Permissions::can('hours.view')) {
             $compta[] = ['hours', 'Tableau des heures', url('heures/'), 0, '', 'clock'];
@@ -103,8 +104,9 @@ function render_topbar(array $account, string $current = ''): void
         'dollar'  => 'M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6',
         'clock'   => 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
         'sliders' => 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4',
+        'percent' => 'M19 5L5 19M6.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
     ];
-    $crumbs = ['garage' => 'Garage', 'home' => 'Accueil', 'hours' => 'Tableau des heures', 'team' => 'Équipe', 'compta' => 'Compta', 'settings' => 'Réglages'];
+    $crumbs = ['garage' => 'Garage', 'home' => 'Accueil', 'hours' => 'Tableau des heures', 'team' => 'Équipe', 'compta' => 'Compta', 'taxes' => 'Impôts', 'settings' => 'Réglages'];
     $days   = ['DIM.', 'LUN.', 'MAR.', 'MER.', 'JEU.', 'VEN.', 'SAM.'];
     $months = ['JANV.', 'FÉVR.', 'MARS', 'AVR.', 'MAI', 'JUIN', 'JUIL.', 'AOÛT', 'SEPT.', 'OCT.', 'NOV.', 'DÉC.'];
     $today  = $days[(int) date('w')] . ' ' . date('j') . ' ' . $months[(int) date('n') - 1];
@@ -265,7 +267,8 @@ function settings_sections(): array
         'permissions' => ['Permissions', 'reglages/permissions.php', 'Pages × actions, avec une portée : rien, soi-même, son pôle, tout.', Permissions::can('settings.permissions')],
         'creneaux'    => ['Créneaux et quotas', 'reglages/creneaux.php', 'Créneaux horaires proposés aux employés, quota journalier et malus pour quota raté.', Permissions::can('settings.slots')],
         'departs'     => ['Départs', 'reglages/departs.php', 'Salaire de la semaine versé ou annulé par défaut, selon le motif du départ.', Permissions::can('settings.general')],
-        'paliers'     => ['Paliers d\'impôt et de plafond', 'compta/?paliers=1', 'Barèmes lus sur le solde de la semaine (se configurent sur la page Compta).', Permissions::can('compta.view') && Permissions::can('compta.brackets_manage')],
+        'impots'      => ['Impôts et règles fiscales', 'compta/impots.php', 'Un ou plusieurs impôts : base (CA, bénéfice, solde…), barème « jusqu\'à » ou « à partir de », taux unique ou par tranches, date d\'entrée en vigueur ; base du plafond et champs du formulaire d\'impôts.', Permissions::can('compta.view') && Permissions::can('compta.brackets_manage')],
+        'paliers'     => ['Paliers de plafond', 'compta/?paliers=1', 'Plafond de salaire de chaque niveau, par palier (se configurent sur la page Compta).', Permissions::can('compta.view') && Permissions::can('compta.brackets_manage')],
         'depenses'    => ['Dépenses fixes', 'compta/?depenses_fixes=1', 'Dépenses qui réapparaissent chaque semaine, à cocher quand elles sont payées.', Permissions::can('compta.view') && (Permissions::can('settings.fixed_expenses') || Permissions::can('compta.expenses_manage'))],
         'apparence'   => ['Apparence', 'reglages/apparence.php', 'Logos du site : un pour le jour et un pour la nuit, ou un seul pour les deux.', Permissions::can('settings.general')],
         'garage'      => ['Garage et pointeuse', 'reglages/garage.php', 'Zones et stands du tableau, délai de pause, fréquence radio.', Permissions::can('settings.zones') || Permissions::can('settings.general') || Permissions::can('garage.edit_radio')],

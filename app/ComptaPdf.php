@@ -64,14 +64,8 @@ final class ComptaPdf
         // --- Formulaire d'impôts -----------------------------------------------------
         $k = $r['kpi'];
         $this->heading('Formulaire d\'impôts');
-        $fields = [
-            ['Chiffre d\'affaires de la semaine', $k['revenue']],
-            ['Compte bancaire avant frais', $k['bank_before']],
-            ['Salaires payés — direction', $k['salaries_dir']],
-            ['Salaires payés — salariés', $k['salaries_staff']],
-            ['Total des dépenses', $k['expenses']],
-            ['Dons versés', $k['donations']],
-        ];
+        // Champs paramétrés dans les règles fiscales de la semaine.
+        $fields = array_map(fn ($f) => [$f['label'], $f['value']], $r['kpi_fields']);
         $colW = (Pdf::WIDTH - 2 * self::MARGIN - 12) / 2;
         foreach ($fields as $i => [$label, $value]) {
             $col = $i % 2;
@@ -93,10 +87,24 @@ final class ComptaPdf
         // --- Indicateurs ----------------------------------------------------------------
         $this->heading('Calcul de la semaine');
         $m = $r['money'];
-        $capTxt = $r['cap_bracket'] !== null ? 'palier de plafond dès ' . self::amount((int) $r['cap_bracket']['threshold']) : 'aucun palier de plafond';
-        $taxTxt = $r['tax_rate'] !== null ? 'taux ' . str_replace("\u{00A0}", ' ', Compta::fmtRate($r['tax_rate'])) . ($r['tax_bracket'] ? ' (palier jusqu\'à ' . self::amount((int) $r['tax_bracket']['threshold']) . ')' : '') : 'pas d\'impôt';
+        $fiscal = $r['params']['fiscal'];
+        $capWord = ($fiscal['cap']['reading'] ?? 'from') === 'upto' ? 'jusqu\'à ' : 'dès ';
+        $capTxt = TaxRules::describeBase($fiscal['cap']['base'], true) . ' ; '
+            . ($r['cap_bracket'] === null ? 'aucun palier : pas de plafond'
+                : ($r['cap_bracket']['threshold'] === null ? 'hors barème : plafond à 0' : 'palier ' . $capWord . self::amount((int) $r['cap_bracket']['threshold']) . (!empty($r['cap_bracket']['outside']) ? ' (hors barème : le plus proche)' : '')));
+        $taxConf = [];
+        foreach ($fiscal['taxes'] as $t) {
+            $taxConf[$t['key']] = $t;
+        }
+        $taxLines = [];
+        foreach ($r['taxes'] as $d) {
+            $conf = $taxConf[$d['key']] ?? null;
+            $taxLines[] = ['   ' . $d['name'], self::amount((int) $d['amount']),
+                'base ' . self::signed((int) $d['base']) . ($conf !== null ? ' ; ' . TaxRules::describeResult($d, $conf) : '')];
+        }
+        $regimeTxt = 'règles fiscales : ' . (string) ($r['params']['regime']['name'] ?? '?');
         $lines = [
-            ['A. Compte début de semaine', self::signed($r['A']), ''],
+            ['A. Compte début de semaine', self::signed($r['A']), $r['a_source'] === 'manual' ? 'saisi à la main : ' . (string) ($r['week']['opening_balance_reason'] ?? '') : ''],
             ['Recettes', self::amount($m['revenue']), 'CA ' . self::amount($m['invoices']) . ' + contrats reçus ' . self::amount($m['contracts_in'])],
             ['Dépenses', self::amount($m['expenses']), 'contrats ' . self::amount($m['contracts_out']) . ' + fixes ' . self::amount($m['fixed']) . ' + exceptionnelles ' . self::amount($m['exceptional']) . ' + dons ' . self::amount($m['donations'])],
         ];
@@ -107,9 +115,10 @@ final class ComptaPdf
             ['B. Solde théorique', self::signed($r['B']), ($r['real_applied'] ? 'solde réel en jeu appliqué (calculé ' . self::signed((int) $r['B_calc']) . ')' : 'A + recettes - dépenses') . ($w['real_balance'] !== null ? ' ; solde réel en jeu ' . self::signed((int) $w['real_balance']) . ', écart ' . self::signed((int) $r['gap']) : '')],
             ['C. Base du plafond', self::signed($r['C']), $capTxt],
             ['Salaires versés', self::amount($r['salaries_paid']), 'surplus resté dans le compte : ' . self::amount($r['surplus'])],
-            ['D. Solde après frais et salaires', self::signed($r['D']), $taxTxt],
-            ['E. Impôt', self::amount($r['E']), ''],
-            ['F. Solde final', self::signed($r['F']), ''],
+            ['D. Solde après frais et salaires', self::signed($r['D']), ''],
+            ['E. Impôts', self::amount($r['E']), $regimeTxt],
+        ], count($taxLines) > 1 || ($taxLines !== [] && $r['E'] > 0) ? $taxLines : [], [
+            ['F. Solde final', self::signed($r['F']), 'D - impôts'],
         ]);
         $fullW = Pdf::WIDTH - 2 * self::MARGIN;
         foreach ($lines as $i => [$label, $value, $note]) {

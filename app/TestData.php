@@ -33,7 +33,7 @@ final class TestData
         'accounts', 'characters', 'character_grade_history', 'employment_periods',
         'character_slot_assignments', 'slot_change_requests', 'justified_absences',
         'shifts', 'shift_pauses', 'weeks', 'week_salaries', 'contracts', 'contract_payments',
-        'fixed_expenses', 'week_expenses', 'tax_brackets', 'cap_brackets',
+        'fixed_expenses', 'week_expenses', 'tax_brackets', 'cap_brackets', 'tax_regimes',
         'warnings', 'commendations', 'activity_log',
     ];
 
@@ -132,10 +132,25 @@ final class TestData
         $from = max($from, $nowTs - 30 * 86400);
 
         // --- Paliers (seulement s'il n'y en a aucun) -------------------------
-        if (Compta::taxBrackets() === []) {
-            foreach ([[0, '5'], [1000000, '10'], [3000000, '15'], [6000000, '20']] as [$th, $rate]) {
-                Compta::saveTaxBracket($actor, 0, ['threshold_min' => (string) $th, 'rate_percent' => $rate]);
-            }
+        // Règles fiscales : si aucun impôt n'est actif, des règles de test (supprimées avec les données de test).
+        $inForce = TaxRules::inForceAt(now());
+        if ($inForce === null || array_filter($inForce['config']['taxes'], fn ($t) => $t['enabled']) === []) {
+            $post = [
+                'name' => 'Règles de test', 'effective_from' => '2000-01-01T00:01',
+                'notes' => 'Créées par les données de test : supprimées avec elles.',
+                'taxes' => [[
+                    'name' => 'Impôt (test)', 'enabled' => '1', 'base_preset' => 'D', 'lookup_mode' => 'same',
+                    'reading' => 'upto', 'method' => 'single', 'outside' => 'nearest',
+                    'brackets' => [
+                        ['threshold' => '1000000', 'rate' => '5'], ['threshold' => '3000000', 'rate' => '10'],
+                        ['threshold' => '6000000', 'rate' => '15'], ['threshold' => '10000000', 'rate' => '20'],
+                    ],
+                    'rounding' => 'nearest', 'round_to' => '1',
+                ]],
+                'cap' => ['base_preset' => 'C', 'reading' => 'from', 'outside' => 'nearest'],
+                'kpi' => array_map(fn ($k) => ['label' => $k['label'], 'hint' => $k['hint'], 'base_preset' => (string) TaxRules::presetOf($k['base'], 'kpi')], TaxRules::defaultKpi()),
+            ];
+            TaxRules::save($actor, 0, $post);
         }
         if (Compta::capBrackets() === []) {
             $levels = Organization::levels();
@@ -568,6 +583,8 @@ final class TestData
             Database::query("DELETE FROM contracts WHERE id IN ($contracts)");
             Database::query("DELETE FROM fixed_expenses WHERE id IN ($fixed)");
             Database::query("DELETE FROM tax_brackets WHERE id IN (" . $in($ids('tax_brackets')) . ')');
+            Database::query("UPDATE weeks SET tax_regime_id = NULL WHERE tax_regime_id IN (" . $in($ids('tax_regimes')) . ')');
+            Database::query("DELETE FROM tax_regimes WHERE id IN (" . $in($ids('tax_regimes')) . ')');
             Database::query("DELETE FROM cap_brackets WHERE id IN (" . $in($ids('cap_brackets')) . ')');
             Database::query("DELETE FROM weeks WHERE id IN ($weeks)");
             if ((int) Database::value('SELECT COUNT(*) FROM weeks') === 0) {

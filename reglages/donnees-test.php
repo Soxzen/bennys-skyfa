@@ -47,7 +47,7 @@ $labels = [
     'contract_payments' => 'paiements de contrat', 'week_expenses' => 'dépenses', 'fixed_expenses' => 'dépenses fixes',
     'warnings' => 'avertissements', 'commendations' => 'félicitations', 'justified_absences' => 'absences justifiées',
     'week_salaries' => 'lignes de salaire', 'activity_log' => 'lignes du journal', 'tax_brackets' => 'paliers d\'impôt',
-    'cap_brackets' => 'paliers de plafond', 'slot_change_requests' => 'demandes de créneau',
+    'cap_brackets' => 'paliers de plafond', 'tax_regimes' => 'règles fiscales', 'slot_change_requests' => 'demandes de créneau',
 ];
 
 settings_page_start($account, 'Données de test', 'test');
