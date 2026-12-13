@@ -1758,3 +1758,56 @@ body:has(> .sidebar) { padding-left: var(--sidebar-w); transition: padding-left 
 .salary-table tr.salary-row a:not(.salary-person), .salary-table tr.salary-row button,
 .salary-table tr.salary-row input, .salary-table tr.salary-row select { position: relative; z-index: 2; }
 .calc-table tr.calc-cash-error th, .calc-table tr.calc-cash-error td.num { color: var(--danger); }
+
+/* =============================================================================
+   Page Impôts (règles fiscales paramétrables)
+   ============================================================================= */
+.tx-page .card + .card, .tx-page .card + form, .tx-page form + .card { margin-top: 18px; }
+.tx-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.tx-list-head h2 { margin: 0; }
+.tx-tools { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tx-tools form { margin: 0; }
+.tx-plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.tx-plain[disabled] .btn { display: none; }
+.tx-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 20px; align-items: start; }
+.tx-block { margin-bottom: 14px; }
+.tx-block h4 { margin: 0 0 8px; font-size: .95rem; }
+.tx-tax { margin: 0 0 16px; border-left: 4px solid var(--primary); }
+.tx-tax.has-error { border-left-color: var(--danger); }
+.tx-tax.is-removed, .tx-kpi.is-removed { opacity: .45; }
+.tx-tax.is-removed > :not(.tx-tax-head), .tx-kpi.is-removed > label, .tx-kpi.is-removed > .tx-kpi-base { display: none; }
+.tx-tax-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.tx-tax-head .tx-name { flex: 1 1 260px; margin: 0; }
+.tx-tax-head .tx-name input { font-weight: 700; font-size: 1.05rem; }
+.tx-tax-head .tx-enabled { margin: 0; }
+.tx-num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: var(--primary-text); font-weight: 800; }
+.tx-errors { margin: 0 0 12px; padding: 8px 12px 8px 28px; border: 1px solid var(--danger); border-radius: var(--radius); color: var(--danger); font-weight: 600; font-size: .9rem; }
+.tx-base select.tx-preset { width: 100%; }
+.tx-base.has-error select.tx-preset { border-color: var(--danger); }
+.tx-comps { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 12px; margin-top: 8px; padding: 10px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--bg); }
+.tx-comps[hidden] { display: none; }
+.form .tx-comp { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-weight: 500; font-size: .88rem; }
+.tx-comp select { width: auto; min-width: 96px; }
+.tx-brackets input { width: 100%; min-width: 90px; }
+.tx-brackets td { padding-top: 4px; padding-bottom: 4px; }
+.tx-brackets td.has-error input { border-color: var(--danger); }
+.tx-options summary { cursor: pointer; font-weight: 600; margin-bottom: 10px; }
+.tx-kpi { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) minmax(260px, 2fr) auto; gap: 10px 14px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.tx-kpi.has-error { border-left: 3px solid var(--danger); padding-left: 8px; }
+.form .tx-kpi label { margin: 0; }
+.tx-kpi .tx-label { display: block; font-weight: 600; margin-bottom: 4px; }
+.tx-savebar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 18px 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: 0 -4px 16px rgba(0, 0, 0, .08); }
+.tx-sim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; }
+.tx-sim .tx-slice th { font-weight: 400; padding-left: 28px; color: var(--muted); }
+.tx-summary { margin: 0; padding-left: 20px; }
+.tx-summary li { margin-bottom: 6px; }
+.tx-help .kv { grid-template-columns: 150px 1fr; }
+.tx-help .kv dd { word-break: normal; font-weight: 400; }
+.notice-error { border-color: var(--danger); }
+.compta-taxline th { font-weight: 400; padding-left: 28px; }
+.regime-pick { display: inline-flex; gap: 6px; align-items: center; margin: 0; white-space: nowrap; }
+.regime-pick select { width: auto; max-width: 260px; padding-top: 2px; padding-bottom: 2px; }
+@media (max-width: 760px) {
+    .tx-kpi { grid-template-columns: 1fr; }
+    .tx-help .kv { grid-template-columns: 1fr; }
+}

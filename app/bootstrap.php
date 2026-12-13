@@ -28,6 +28,7 @@ require BASE_PATH . '/app/Garage.php';
 require BASE_PATH . '/app/Hours.php';
 require BASE_PATH . '/app/Team.php';
 require BASE_PATH . '/app/Compta.php';
+require BASE_PATH . '/app/TaxRules.php';
 require BASE_PATH . '/app/Pdf.php';
 require BASE_PATH . '/app/ComptaPdf.php';
 require BASE_PATH . '/app/Discipline.php';

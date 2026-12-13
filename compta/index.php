@@ -151,7 +151,8 @@ $lateCount = array_sum(array_map(fn ($u) => $u['late'], $unpaid));
         </div>
         <div class="compta-head-links">
             <a class="btn" href="<?= e(url('compta/contrats.php')) ?>">Contrats<?php if ($lateCount > 0): ?> <span class="count count-alert"><?= $lateCount ?></span><?php endif; ?></a>
-            <a class="btn" href="<?= e($weekUrl($wid, ['paliers' => 1])) ?>">Paliers</a>
+            <a class="btn" href="<?= e(url('compta/impots.php')) ?>">Impôts</a>
+            <a class="btn" href="<?= e($weekUrl($wid, ['paliers' => 1])) ?>">Paliers de plafond</a>
             <?php if ($canFixed): ?>
                 <a class="btn" href="<?= e($weekUrl($wid, ['depenses_fixes' => 1])) ?>">Dépenses fixes</a>
             <?php endif; ?>
@@ -270,7 +271,8 @@ $lateCount = array_sum(array_map(fn ($u) => $u['late'], $unpaid));
                         <dt>Recettes</dt><dd><?= e(fmt_amount($money['revenue'])) ?></dd>
                         <dt>Dépenses</dt><dd><?= e(fmt_amount($money['expenses'])) ?></dd>
                         <dt>Salaires versés</dt><dd><?= e(fmt_amount($r['salaries_paid'])) ?> <span class="hint-inline">(<?= count($r['rows']) ?> employés)</span></dd>
-                        <dt>Impôt</dt><dd><?= e(fmt_amount($r['E'])) ?> <span class="hint-inline"><?= e(Compta::fmtRate($r['tax_rate'])) ?></span></dd>
+                        <dt>Impôt<?= count($r['taxes']) > 1 ? 's' : '' ?></dt><dd><?= e(fmt_amount($r['E'])) ?> <span class="hint-inline"><?= count($r['taxes']) > 1 ? e(implode(' + ', array_map(fn ($d) => $d['name'] . ' ' . fmt_amount((int) $d['amount']), $r['taxes']))) : e(Compta::fmtRate($r['tax_rate'])) ?></span></dd>
+                        <dt>Règles fiscales</dt><dd><?= e((string) ($r['params']['regime']['name'] ?? '—')) ?></dd>
                         <dt>Solde final</dt><dd class="big"><?= e($fmtS($r['F'])) ?></dd>
                     </dl>
                     <?php if (Permissions::can('compta.close_week')): ?>
@@ -331,14 +333,8 @@ $lateCount = array_sum(array_map(fn ($u) => $u['late'], $unpaid));
     <?php // --- KPI : formulaire d'impôts ------------------------------------------------- ?>
     <section class="kpi-band" aria-label="Formulaire d'impôts">
         <?php
-        $fields = [
-            ['Chiffre d\'affaires de la semaine', $kpi['revenue'], 'CA saisi + contrats reçus payés'],
-            ['Compte bancaire avant frais', $kpi['bank_before'], 'C = compte début + recettes'],
-            ['Salaires payés — direction', $kpi['salaries_dir'], 'pôles de direction, primes incluses'],
-            ['Salaires payés — salariés', $kpi['salaries_staff'], 'autres pôles, primes incluses'],
-            ['Total des dépenses', $kpi['expenses'], 'dépenses payées, hors dons'],
-            ['Dons versés', $kpi['donations'], 'dons payés'],
-        ];
+        // Champs paramétrés dans les règles fiscales (page Impôts → Formulaire d'impôts).
+        $fields = array_map(fn ($f) => [$f['label'], $f['value'], $f['hint']], $r['kpi_fields']);
         foreach ($fields as [$label, $value, $hint]):
         ?>
             <div class="kpi">
@@ -366,8 +362,8 @@ $lateCount = array_sum(array_map(fn ($u) => $u['late'], $unpaid));
             <h2>Calcul de la semaine</h2>
             <table class="table calc-table">
                 <tbody>
-                    <tr><th>A. Compte début de semaine</th><td class="num"><?= e($fmtS($r['A'])) ?></td>
-                        <td class="hint-inline"><?= $r['a_source'] === 'start' ? 'solde de départ' : ($r['a_source'] === 'provisional' ? 'provisoire' : 'solde final de la semaine précédente') ?></td></tr>
+                    <tr><th>A. Compte début de semaine<?= $r['a_source'] === 'manual' ? ' <span class="tag tag-warn tag-mini">manuel</span>' : '' ?></th><td class="num"><?= e($fmtS($r['A'])) ?></td>
+                        <td class="hint-inline wrap"><?= $r['a_source'] === 'manual' ? 'saisi à la main (calculé : ' . e($fmtS((int) Compta::openingBalanceAuto($week)[0])) . ') · ' . e((string) ($week['opening_balance_reason'] ?? '')) : ($r['a_source'] === 'start' ? 'solde de départ' : ($r['a_source'] === 'provisional' ? 'provisoire' : 'solde final de la semaine précédente')) ?></td></tr>
                     <tr><th>+ Recettes</th><td class="num"><?= e(fmt_amount($money['revenue'])) ?></td>
                         <td class="hint-inline">CA <?= e(fmt_amount($money['invoices'])) ?> + contrats reçus <?= e(fmt_amount($money['contracts_in'])) ?></td></tr>
                     <tr><th>− Dépenses</th><td class="num"><?= e(fmt_amount($money['expenses'])) ?></td>
@@ -377,14 +373,54 @@ $lateCount = array_sum(array_map(fn ($u) => $u['late'], $unpaid));
                             <td class="hint-inline wrap">solde réel en jeu − solde calculé (<?= e($fmtS((int) $r['B_calc'])) ?>) · <?= e((string) $week['real_balance_reason']) ?></td></tr>
                     <?php endif; ?>
                     <tr class="calc-key"><th>B. Solde théorique<?= $r['real_applied'] ? ' <span class="tag tag-warn tag-mini">solde réel</span>' : '' ?></th><td class="num"><?= e($fmtS($r['B'])) ?></td><td class="hint-inline"><?= $r['real_applied'] ? 'solde réel en jeu appliqué (calculé : ' . e($fmtS((int) $r['B_calc'])) . ')' : 'sans les salaires' ?></td></tr>
+                    <?php
+                    $fiscal = $r['params']['fiscal'];
+                    $capUpto = ($fiscal['cap']['reading'] ?? 'from') === 'upto';
+                    $cb = $r['cap_bracket'];
+                    $capHint = $cb === null ? 'aucun palier : pas de plafond'
+                        : ($cb['threshold'] === null ? 'hors barème : plafond à 0 $'
+                            : 'palier ' . ($capUpto ? 'jusqu\'à ' : 'dès ') . fmt_amount((int) $cb['threshold']) . (!empty($cb['outside']) ? ($capUpto ? ' (au-delà du dernier seuil : le plus proche)' : ' (sous le premier seuil : plus petite tranche)') : ''));
+                    $capBaseTxt = TaxRules::describeBase($fiscal['cap']['base'], true);
+                    ?>
                     <tr class="calc-key"><th>C. Base du plafond</th><td class="num"><?= e($fmtS($r['C'])) ?></td>
-                        <td class="hint-inline"><?= $r['cap_bracket'] !== null ? 'palier dès ' . e(fmt_amount((int) $r['cap_bracket']['threshold'])) . ((int) $r['cap_bracket']['threshold'] > $r['C'] ? ' (sous le premier seuil : plus petite tranche)' : '') : 'aucun palier : pas de plafond' ?></td></tr>
+                        <td class="hint-inline wrap"><?= e($capHint) ?><?= TaxRules::presetOf($fiscal['cap']['base'], 'cap') !== 'C' ? ' · lue sur : ' . e($capBaseTxt) : '' ?></td></tr>
                     <tr><th>− Salaires versés</th><td class="num"><?= e(fmt_amount($r['salaries_paid'])) ?></td>
                         <td class="hint-inline"><?= $r['surplus'] > 0 ? 'surplus au-delà des plafonds, resté dans le compte : ' . e(fmt_amount($r['surplus'])) : 'aucun surplus' ?></td></tr>
                     <tr class="calc-key"><th>D. Solde après frais et salaires</th><td class="num"><?= e($fmtS($r['D'])) ?></td>
-                        <td class="hint-inline"><?= $r['tax_rate'] !== null ? 'palier d\'impôt : ' . e(Compta::fmtRate($r['tax_rate'])) . ($r['tax_bracket'] ? ((int) $r['tax_bracket']['threshold'] >= $r['D'] ? ' (palier jusqu\'à ' . e(fmt_amount((int) $r['tax_bracket']['threshold'])) . ')' : ' (au-delà du dernier palier, ' . e(fmt_amount((int) $r['tax_bracket']['threshold'])) . ')') : ' (aucun palier)') : 'D ≤ 0 : pas d\'impôt' ?></td></tr>
-                    <tr><th>− E. Impôt</th><td class="num"><?= e(fmt_amount($r['E'])) ?></td><td class="hint-inline">un seul taux sur toute la base D</td></tr>
-                    <tr class="calc-final"><th>F. Solde final</th><td class="num"><?= e($fmtS($r['F'])) ?></td><td class="hint-inline">D − impôt</td></tr>
+                        <td class="hint-inline">B − salaires versés</td></tr>
+                    <?php
+                    $regime = $r['params']['regime'];
+                    $taxConf = [];
+                    foreach ($fiscal['taxes'] as $t) {
+                        $taxConf[$t['key']] = $t;
+                    }
+                    $canPickRegime = $canBrackets && $editable && empty($r['params']['frozen']);
+                    ?>
+                    <tr><th>− E. Impôt<?= count($r['taxes']) > 1 ? 's' : '' ?></th><td class="num"><?= e(fmt_amount($r['E'])) ?></td>
+                        <td class="hint-inline wrap">
+                            <?php if ($canPickRegime): ?>
+                                <form method="post" action="<?= e($action) ?>" class="regime-pick">
+                                    <?= $hidden ?><input type="hidden" name="action" value="week_regime">
+                                    <span>Règles :</span>
+                                    <select name="tax_regime_id" onchange="this.form.submit()" aria-label="Règles fiscales de la semaine">
+                                        <?php $autoR = TaxRules::inForceAt(Compta::endOf($week)); ?>
+                                        <option value="0"<?= ($regime['source'] ?? '') !== 'forced' ? ' selected' : '' ?>>Automatique<?= $autoR !== null ? ' (' . e($autoR['name']) . ')' : '' ?></option>
+                                        <?php foreach (TaxRules::regimes() as $rg): ?>
+                                            <option value="<?= (int) $rg['id'] ?>"<?= ($regime['source'] ?? '') === 'forced' && (int) $regime['id'] === (int) $rg['id'] ? ' selected' : '' ?>><?= e($rg['name']) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <noscript><button class="btn btn-small" type="submit">OK</button></noscript>
+                                </form>
+                            <?php else: ?>
+                                règles : <a href="<?= e(url('compta/impots.php' . (!empty($regime['id']) ? '?regle=' . (int) $regime['id'] : ''))) ?>"><?= e((string) ($regime['name'] ?? '—')) ?></a><?= ($regime['source'] ?? '') === 'frozen' ? ' (de l\'époque)' : (($regime['source'] ?? '') === 'forced' ? ' (choisies pour cette semaine)' : '') ?>
+                            <?php endif; ?>
+                            <?php if ($r['taxes'] === []): ?> · aucun impôt actif<?php endif; ?>
+                        </td></tr>
+                    <?php foreach ($r['taxes'] as $d): ?>
+                        <tr class="compta-taxline"><th><?= e($d['name']) ?></th><td class="num"><?= e(fmt_amount((int) $d['amount'])) ?></td>
+                            <td class="hint-inline wrap">base <?= e($fmtS((int) $d['base'])) ?><?= isset($taxConf[$d['key']]) ? ' · ' . e(TaxRules::describeResult($d, $taxConf[$d['key']])) : (empty($d['notes']) ? '' : ' · ' . e(implode(' · ', $d['notes']))) ?></td></tr>
+                    <?php endforeach; ?>
+                    <tr class="calc-final"><th>F. Solde final</th><td class="num"><?= e($fmtS($r['F'])) ?></td><td class="hint-inline">D − impôt<?= count($r['taxes']) > 1 ? 's' : '' ?></td></tr>
                 </tbody>
             </table>
         </section>
@@ -414,6 +450,34 @@ $lateCount = array_sum(array_map(fn ($u) => $u['late'], $unpaid));
                         <?= $err('real_balance') ?>
                     </label>
                 </form>
+                <?php if (Permissions::can('compta.force_amount')): ?>
+                    <?php $openingForced = Compta::openingForced($week); $openingAuto = Compta::openingBalanceAuto($week)[0]; ?>
+                    <details class="g-form g-details"<?= in_array($oldIn['action'] ?? '', ['opening_set', 'opening_reset'], true) ? ' open' : '' ?>>
+                        <summary><strong>Modifier le compte de début de semaine</strong>
+                            <span class="hint-inline"><?= $openingForced ? 'A saisi à la main : ' . e($fmtS($r['A'])) : 'A = ' . e($fmtS($r['A'])) . ' (automatique)' ?></span></summary>
+                        <form class="form" method="post" action="<?= e($action) ?>">
+                            <?= $hidden ?>
+                            <input type="hidden" name="action" value="opening_set">
+                            <label<?= $hasErr('opening_balance_forced') ?>>Compte de début (A)
+                                <input type="text" name="opening_balance_forced" inputmode="numeric" required value="<?= e($oldVal('opening_set', 'opening_balance_forced', $openingForced ? (string) $week['opening_balance_forced'] : (string) $openingAuto)) ?>">
+                                <small>Calculé automatiquement : <?= e($fmtS((int) $openingAuto)) ?>. Le montant saisi remplace ce calcul ; toute la semaine est recalculée à partir de lui.</small>
+                                <?= $err('opening_balance_forced') ?>
+                            </label>
+                            <label<?= $hasErr('opening_reason') ?>>Motif
+                                <input type="text" name="opening_reason" maxlength="500" required value="<?= e($oldVal('opening_set', 'opening_reason', (string) ($week['opening_balance_reason'] ?? ''))) ?>" placeholder="ex. retrait en jeu entre deux semaines, erreur de report">
+                                <?= $err('opening_reason') ?>
+                            </label>
+                            <button class="btn btn-primary btn-small" type="submit">Enregistrer</button>
+                        </form>
+                        <?php if ($openingForced): ?>
+                            <form class="form" method="post" action="<?= e($action) ?>">
+                                <?= $hidden ?>
+                                <input type="hidden" name="action" value="opening_reset">
+                                <button class="btn btn-small" type="submit">Revenir au calcul automatique (<?= e($fmtS((int) $openingAuto)) ?>)</button>
+                            </form>
+                        <?php endif; ?>
+                    </details>
+                <?php endif; ?>
             <?php else: ?>
                 <dl class="kv">
                     <dt>CA des factures</dt><dd><?= e(fmt_amount((int) $week['revenue_invoices'])) ?></dd>
@@ -893,62 +957,21 @@ if ($drawer === 'salary') {
 // --- Paliers -------------------------------------------------------------------------
 if ($drawer === 'brackets') {
     $levels = Organization::levels();
-    $tax = Compta::taxBrackets();
     $cap = Compta::capBrackets();
-    $editTax = (int) ($_GET['impot'] ?? 0);
     $editCap = (int) ($_GET['plafond'] ?? 0);
     $bUrl = fn (array $extra = []) => $weekUrl($wid, ['paliers' => 1] + $extra);
     $hiddenB = csrf_field() . '<input type="hidden" name="back" value="' . e($bUrl()) . '">';
-    drawer_start('Paliers d\'impôt et de plafond', $close, 'Réglages actuels' . ($r['params']['frozen'] ? ' · cette semaine utilise les réglages de l\'époque' : ''), 'drawer-wide');
+    drawer_start('Paliers de plafond', $close, 'Réglages actuels' . ($r['params']['frozen'] ? ' · cette semaine utilise les réglages de l\'époque' : ''), 'drawer-wide');
     $showFlashes();
     ?>
     <p class="hint">Les paliers sont triés par seuil. Deux paliers ne peuvent pas avoir le même seuil. Une semaine clôturée garde les paliers de l'époque.</p>
+    <p class="notice">Les <strong>impôts</strong> (base, barème, mode de lecture, plusieurs impôts, date d'entrée en vigueur) se règlent sur la page <a href="<?= e(url('compta/impots.php')) ?>">Impôts</a>, tout comme la somme sur laquelle on lit le palier de plafond.</p>
+    <?php $capRules = $r['params']['fiscal']['cap']; $capUptoD = $capRules['reading'] === 'upto'; ?>
 
-    <h3 class="section-title">Impôt <span class="hint-inline">lu sur D en « jusqu'à » : le premier palier dont le seuil atteint D s'applique, un seul taux sur toute la base ; au-delà du dernier seuil, taux du dernier palier ; 0 si D ≤ 0</span></h3>
+    <h3 class="section-title">Plafond de salaire <span class="hint-inline">lu sur : <?= e(TaxRules::describeBase($capRules['base'], true)) ?> ; seuils « <?= $capUptoD ? 'jusqu\'à' : 'à partir de' ?> » ; hors barème : <?= e(mb_strtolower(TaxRules::CAP_OUTSIDE[$capRules['outside']])) ?> ; case vide = pas de plafond</span></h3>
     <div class="table-wrap">
         <table class="table">
-            <thead><tr><th class="num">Jusqu'à (D)</th><th class="num">Taux</th><?php if ($canBrackets): ?><th class="col-actions"></th><?php endif; ?></tr></thead>
-            <tbody>
-                <?php if ($tax === []): ?><tr><td colspan="3" class="hint">Aucun palier : l'impôt vaut 0.</td></tr><?php endif; ?>
-                <?php foreach ($tax as $b): ?>
-                    <tr<?= $editTax === (int) $b['id'] ? ' class="is-editing"' : '' ?>>
-                        <td class="num"><?= e(fmt_amount((int) $b['threshold_min'])) ?></td>
-                        <td class="num"><strong><?= e(Compta::fmtRate((float) $b['rate_percent'])) ?></strong></td>
-                        <?php if ($canBrackets): ?>
-                            <td class="col-actions">
-                                <a class="btn btn-small" href="<?= e($bUrl(['impot' => (int) $b['id']])) ?>#form-impot">Modifier</a>
-                                <form method="post" action="<?= e($action) ?>" class="inline">
-                                    <?= $hiddenB ?><input type="hidden" name="action" value="tax_delete"><input type="hidden" name="id" value="<?= (int) $b['id'] ?>">
-                                    <button class="btn btn-small btn-ghost-danger" type="submit">Supprimer</button>
-                                </form>
-                            </td>
-                        <?php endif; ?>
-                    </tr>
-                <?php endforeach; ?>
-            </tbody>
-        </table>
-    </div>
-    <?php if ($canBrackets): ?>
-        <?php $cur = $editTax > 0 ? (array_values(array_filter($tax, fn ($b) => (int) $b['id'] === $editTax))[0] ?? null) : null; $tid = $cur ? (int) $cur['id'] : 0; ?>
-        <form id="form-impot" class="form g-form inline-form" method="post" action="<?= e($action) ?>">
-            <?= $hiddenB ?>
-            <input type="hidden" name="action" value="tax_save">
-            <input type="hidden" name="id" value="<?= $tid ?>">
-            <label<?= ($oldIn['action'] ?? '') === 'tax_save' ? $hasErr('threshold_min') : '' ?>>Jusqu'à
-                <input type="text" name="threshold_min" inputmode="numeric" required value="<?= e($oldVal('tax_save', 'threshold_min', $cur ? (string) $cur['threshold_min'] : '', $tid)) ?>" placeholder="ex. 500 000">
-            </label>
-            <label<?= ($oldIn['action'] ?? '') === 'tax_save' ? $hasErr('rate_percent') : '' ?>>Taux (%)
-                <input type="text" name="rate_percent" inputmode="decimal" required value="<?= e($oldVal('tax_save', 'rate_percent', $cur ? str_replace('.', ',', rtrim(rtrim((string) $cur['rate_percent'], '0'), '.')) : '', $tid)) ?>" placeholder="ex. 10">
-            </label>
-            <button class="btn btn-primary" type="submit"><?= $cur ? 'Enregistrer le palier' : 'Ajouter un palier' ?></button>
-            <?php if ($cur): ?><a class="btn" href="<?= e($bUrl()) ?>">Annuler</a><?php endif; ?>
-        </form>
-    <?php endif; ?>
-
-    <h3 class="section-title">Plafond de salaire <span class="hint-inline">lu sur C ; sous le premier seuil : plus petite tranche ; case vide = pas de plafond</span></h3>
-    <div class="table-wrap">
-        <table class="table">
-            <thead><tr><th class="num">À partir de (C)</th><?php foreach ($levels as $l): ?><th class="num"><?= e($l['name']) ?></th><?php endforeach; ?><?php if ($canBrackets): ?><th class="col-actions"></th><?php endif; ?></tr></thead>
+            <thead><tr><th class="num"><?= $capUptoD ? 'Jusqu\'à' : 'À partir de' ?> (C)</th><?php foreach ($levels as $l): ?><th class="num"><?= e($l['name']) ?></th><?php endforeach; ?><?php if ($canBrackets): ?><th class="col-actions"></th><?php endif; ?></tr></thead>
             <tbody>
                 <?php if ($cap === []): ?><tr><td colspan="<?= count($levels) + 2 ?>" class="hint">Aucun palier : les salaires ne sont pas plafonnés.</td></tr><?php endif; ?>
                 <?php foreach ($cap as $b): ?>
@@ -983,7 +1006,7 @@ if ($drawer === 'brackets') {
             <input type="hidden" name="action" value="cap_save">
             <input type="hidden" name="id" value="<?= $kid ?>">
             <div class="cap-grid">
-                <label<?= ($oldIn['action'] ?? '') === 'cap_save' ? $hasErr('threshold_min') : '' ?>>À partir de
+                <label<?= ($oldIn['action'] ?? '') === 'cap_save' ? $hasErr('threshold_min') : '' ?>><?= $capUptoD ? 'Jusqu\'à' : 'À partir de' ?>
                     <input type="text" name="threshold_min" inputmode="numeric" required value="<?= e($oldVal('cap_save', 'threshold_min', $cur ? (string) $cur['threshold_min'] : '', $kid)) ?>" placeholder="ex. 1 000 000">
                 </label>
                 <?php foreach ($levels as $l): ?>
@@ -998,15 +1021,11 @@ if ($drawer === 'brackets') {
         </form>
         <p class="hint">Un nouveau niveau de plafond (Réglages → Niveaux) ajoute une colonne ici.</p>
 
-        <?php $trashT = Compta::taxBrackets(true); $trashC = Compta::capBrackets(true); ?>
-        <?php if ($trashT !== [] || $trashC !== []): ?>
+        <?php $trashC = Compta::capBrackets(true); ?>
+        <?php if ($trashC !== []): ?>
             <details class="trash">
-                <summary>Paliers supprimés (<?= count($trashT) + count($trashC) ?>)</summary>
+                <summary>Paliers supprimés (<?= count($trashC) ?>)</summary>
                 <ul class="trash-list">
-                    <?php foreach ($trashT as $b): ?>
-                        <li><span>Impôt jusqu'à <?= e(fmt_amount((int) $b['threshold_min'])) ?> : <?= e(Compta::fmtRate((float) $b['rate_percent'])) ?></span>
-                            <form method="post" action="<?= e($action) ?>"><?= $hiddenB ?><input type="hidden" name="action" value="tax_restore"><input type="hidden" name="id" value="<?= (int) $b['id'] ?>"><button class="btn btn-small" type="submit">Restaurer</button></form></li>
-                    <?php endforeach; ?>
                     <?php foreach ($trashC as $b): ?>
                         <li><span>Plafond dès <?= e(fmt_amount((int) $b['threshold_min'])) ?></span>
                             <form method="post" action="<?= e($action) ?>"><?= $hiddenB ?><input type="hidden" name="action" value="cap_restore"><input type="hidden" name="id" value="<?= (int) $b['id'] ?>"><button class="btn btn-small" type="submit">Restaurer</button></form></li>

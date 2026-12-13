@@ -53,6 +53,8 @@ try {
         'real_balance'    => Compta::setRealBalance($account, $weekId, (string) ($_POST['real_balance'] ?? '')),
         'real_apply'      => Compta::applyRealBalance($account, $weekId, true, (string) ($_POST['real_reason'] ?? '')),
         'real_unapply'    => Compta::applyRealBalance($account, $weekId, false, ''),
+        'opening_set'     => Compta::setOpeningBalance($account, $weekId, (string) ($_POST['opening_balance_forced'] ?? ''), (string) ($_POST['opening_reason'] ?? '')),
+        'opening_reset'   => Compta::setOpeningBalance($account, $weekId, '', ''),
         'salary_inputs'   => Compta::saveSalaryInputs($account, $weekId, $cid, $_POST),
         'force_amount'    => Compta::forceAmount($account, $weekId, $cid, (string) ($_POST['forced_amount'] ?? ''), (string) ($_POST['forced_reason'] ?? ''), !empty($_POST['forced_over_cap'])),
         'unforce'         => Compta::forceAmount($account, $weekId, $cid, '', (string) ($_POST['forced_reason'] ?? 'Retour au montant calculé')),
@@ -78,13 +80,29 @@ try {
         'fixed_delete'    => Compta::deleteFixedExpense($account, $id),
         'fixed_restore'   => Compta::restoreFixedExpense($account, $id),
 
-        // --- Paliers -----------------------------------------------------------------------
-        'tax_save'        => Compta::saveTaxBracket($account, $id, $_POST),
+        // --- Paliers de plafond ------------------------------------------------------------
         'cap_save'        => Compta::saveCapBracket($account, $id, $_POST),
-        'tax_delete'      => Compta::deleteBracket($account, 'tax', $id),
         'cap_delete'      => Compta::deleteBracket($account, 'cap', $id),
-        'tax_restore'     => Compta::restoreBracket($account, 'tax', $id),
         'cap_restore'     => Compta::restoreBracket($account, 'cap', $id),
+
+        // --- Règles fiscales (page Impôts) ------------------------------------------------------
+        'regime_save'      => (function () use ($account, $id, &$back) {
+            [$msg, $newId] = TaxRules::save($account, $id, $_POST);
+            $back = url('compta/impots.php?regle=' . $newId);
+            return $msg;
+        })(),
+        'regime_duplicate' => (function () use ($account, $id, &$back) {
+            [$msg, $newId] = TaxRules::duplicate($account, $id);
+            $back = url('compta/impots.php?regle=' . $newId);
+            return $msg;
+        })(),
+        'regime_delete'    => (function () use ($account, $id, &$back) {
+            $msg = TaxRules::delete($account, $id);
+            $back = url('compta/impots.php');
+            return $msg;
+        })(),
+        'regime_restore'   => TaxRules::restore($account, $id),
+        'week_regime'      => TaxRules::setWeekRegime($account, $weekId, (int) ($_POST['tax_regime_id'] ?? 0)),
 
         // --- Étapes de la semaine -------------------------------------------------------------
         'cut'             => Compta::cut($account, $weekId, (string) ($_POST['cut_at'] ?? '')),
@@ -98,8 +116,8 @@ try {
         default           => throw new DomainException('Action inconnue.'),
     };
     // Petites actions : « Action faite · Annuler » (les étapes de la semaine gardent leur confirmation).
-    $quick = ['revenue', 'real_balance', 'real_apply', 'real_unapply', 'salary_inputs', 'warn', 'commend', 'contract_pay', 'contract_unpay',
-              'expense_pay', 'expense_unpay', 'expense_add', 'expense_update', 'expense_delete'];
+    $quick = ['revenue', 'real_balance', 'real_apply', 'real_unapply', 'opening_set', 'opening_reset', 'salary_inputs', 'warn', 'commend', 'contract_pay', 'contract_unpay',
+              'expense_pay', 'expense_unpay', 'expense_add', 'expense_update', 'expense_delete', 'week_regime', 'regime_delete'];
     if (in_array($action, $quick, true) && ActivityLog::lastId() !== null) {
         flash_undo($message, ActivityLog::lastId());
     } else {
@@ -120,7 +138,7 @@ try {
 } catch (PDOException $e) {
     // Seuil en double malgré la vérification (deux saisies en même temps).
     if (Database::isIntegrityError($e)) {
-        flash('error', 'Deux paliers ne peuvent pas avoir le même seuil.');
+        flash('error', 'Deux éléments ne peuvent pas avoir la même valeur (ex. deux paliers avec le même seuil).');
     } else {
         throw $e;
     }

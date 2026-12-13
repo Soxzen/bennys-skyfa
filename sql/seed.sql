@@ -93,7 +93,7 @@ INSERT INTO permissions (permission_key, page, label, has_scope, position) VALUE
 ('compta.cut_week',            'compta',   'Couper la semaine (arrêt du pointage)',                 0, 57),
 ('compta.close_week',          'compta',   'Clôturer la semaine',                                   0, 58),
 ('compta.reopen_week',         'compta',   'Rouvrir une semaine',                                   0, 59),
-('compta.brackets_manage',     'compta',   'Configurer les paliers d''impôt et de plafond',         0, 60),
+('compta.brackets_manage',     'compta',   'Configurer les impôts et les paliers de plafond',       0, 60),
 ('compta.export_pdf',          'compta',   'Exporter une semaine en PDF',                           0, 61),
 ('settings.general',           'settings', 'Réglages généraux (pause, quota, départs, logos)',      0, 70),
 ('settings.grades',            'settings', 'Gérer les grades',                                      0, 71),
@@ -181,8 +181,9 @@ INSERT INTO warning_types (name, malus_amount, position, created_at) VALUES
 ('Comportement', 0, 2, NOW()),
 ('Absence',      0, 3, NOW());
 
--- Paliers d'impôt et de plafond : volontairement vides, ils se configurent
--- sur la page Compta.
+-- Règles fiscales et paliers de plafond : volontairement vides. Un premier
+-- jeu de règles (sans impôt) est créé à la première ouverture du site, puis
+-- tout se configure sur la page Compta → Impôts.
 
 -- -----------------------------------------------------------------------------
 -- Compteurs d'identifiants : les lignes ci-dessus ont des id explicites,

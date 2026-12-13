@@ -47,15 +47,16 @@ final class Undo
         'warning.create', 'warning.inactivate', 'warning.reactivate', 'warning.delete',
         'commendation.create', 'commendation.delete', 'discipline.dismissal_skip',
         'team.update', 'absence.create', 'absence.delete', 'absence.request', 'absence.approve', 'absence.reject',
-        'compta.revenue', 'compta.real_balance', 'compta.real_balance_apply', 'compta.salary_inputs', 'compta.contract_paid', 'compta.contract_unpaid',
+        'compta.revenue', 'compta.real_balance', 'compta.real_balance_apply', 'compta.opening_balance', 'compta.salary_inputs', 'compta.contract_paid', 'compta.contract_unpaid',
         'compta.expense_paid', 'compta.expense_unpaid', 'compta.expense_add', 'compta.expense_update', 'compta.expense_delete',
+        'compta.week_regime', 'compta.tax_regime_delete',
         'shift.add', 'shift.edit', 'shift.delete', 'shift.force_end',
     ];
 
     /** Tables que l'annulation générique a le droit de toucher. */
     private const TABLES = [
         'characters', 'accounts', 'weeks', 'week_salaries', 'week_expenses', 'contracts',
-        'contract_payments', 'fixed_expenses', 'tax_brackets', 'cap_brackets', 'shifts',
+        'contract_payments', 'fixed_expenses', 'tax_brackets', 'cap_brackets', 'tax_regimes', 'shifts',
         'justified_absences', 'grades', 'poles', 'salary_levels', 'slots', 'zones',
         'warnings', 'commendations', 'warning_types', 'slot_change_requests',
     ];
@@ -93,11 +94,13 @@ final class Undo
         'amount' => 'Montant', 'amount_per_week' => 'Montant par semaine', 'is_paid' => 'Payé',
         'paid_by' => 'Coché par', 'paid_at' => 'Coché le', 'counted_week_id' => 'Semaine comptée',
         'revenue_invoices' => 'CA des factures', 'real_balance' => 'Solde réel en jeu', 'real_balance_reason' => 'Solde réel appliqué (motif)',
+        'opening_balance_forced' => 'Compte de début saisi à la main', 'opening_balance_reason' => 'Motif du compte de début',
         'fixed_amount' => 'Prime fixe', 'bonus_amount' => 'Bonus', 'bonus_note' => 'Note du bonus',
         'forced_amount' => 'Montant forcé', 'forced_reason' => 'Motif du montant forcé', 'forced_over_cap' => 'Hors plafond',
         'started_at' => 'Début', 'ended_at' => 'Fin', 'zone_id' => 'Zone', 'grade_id' => 'Grade',
         'pole_id' => 'Pôle', 'salary_level_id' => 'Niveau de plafond', 'color' => 'Couleur',
         'position' => 'Position', 'threshold_min' => 'Seuil', 'rate_percent' => 'Taux (%)',
+        'config' => 'Règles (impôts, plafond, formulaire)', 'effective_from' => 'En vigueur à partir du', 'tax_regime_id' => 'Règles fiscales de la semaine',
         'first_name' => 'Prénom', 'last_name' => 'Nom', 'phone' => 'Téléphone', 'birth_date' => 'Date de naissance',
         'game_uuid' => 'UUID', 'rib' => 'RIB', 'license_url' => 'Permis', 'medical_url' => 'Visite médicale',
         'external_grade_id' => 'Grade externe', 'malus_amount' => 'Malus', 'inactivated_at' => 'Passé en inactif le',
@@ -1256,6 +1259,16 @@ final class Undo
         if (is_bool($v)) {
             $v = (int) $v;
         }
+        if ($col === 'config' && is_string($v)) {
+            $c = json_decode($v, true);
+            if (is_array($c)) {
+                $names = array_map(fn ($t) => (string) ($t['name'] ?? '?') . (empty($t['enabled']) ? ' (désactivé)' : ''), (array) ($c['taxes'] ?? []));
+                return $names === [] ? 'aucun impôt' : count($names) . ' impôt(s) : ' . implode(', ', $names);
+            }
+        }
+        if ($col === 'tax_regime_id') {
+            return (string) (Database::value('SELECT name FROM tax_regimes WHERE id = ?', [(int) $v]) ?? ('règles n° ' . (int) $v));
+        }
         if (is_array($v)) {
             if ($v !== [] && array_is_list($v) && count(array_filter($v, 'is_scalar')) === count($v)) {
                 return implode(', ', array_map('strval', $v)); // liste simple (ex. noms des employés importés)
@@ -1278,7 +1291,7 @@ final class Undo
         }
         if (in_array($col, ['amount', 'amount_per_week', 'revenue_invoices', 'real_balance', 'fixed_amount', 'bonus_amount',
             'forced_amount', 'threshold_min', 'malus_amount', 'base_amount', 'rate_per_hour', 'default_fixed_amount',
-            'final_balance', 'salaries_paid', 'tax_amount', 'opening_balance'], true) && is_numeric($v)) {
+            'final_balance', 'salaries_paid', 'tax_amount', 'opening_balance', 'opening_balance_forced'], true) && is_numeric($v)) {
             return fmt_amount((int) $v);
         }
         if (is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $v)) {
@@ -1322,6 +1335,7 @@ final class Undo
             'fixed_expenses'     => 'Dépense fixe « ' . $r['label'] . ' »',
             'tax_brackets'       => 'Palier d\'impôt dès ' . fmt_amount((int) $r['threshold_min']),
             'cap_brackets'       => 'Palier de plafond dès ' . fmt_amount((int) $r['threshold_min']),
+            'tax_regimes'        => 'Règles fiscales « ' . $r['name'] . ' »',
             'shifts'             => 'Pointage de ' . $person((int) $r['character_id']) . ' (' . fmt_datetime($r['started_at']) . ')',
             'justified_absences' => 'Absence de ' . $person((int) $r['character_id']) . ' le ' . fmt_date($r['day']),
             'grades'             => 'Grade ' . $r['name'],

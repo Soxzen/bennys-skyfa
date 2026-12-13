@@ -141,12 +141,34 @@ La compta fonctionne **par semaine**. Le seul chiffre à saisir à la main est l
 
 **Une erreur dans une semaine clôturée ?** **Rouvrir la semaine** (permission dédiée, motif obligatoire). On rouvre **la plus récente d'abord**. Le site montre ce qui va changer, et le compte de début de la semaine suivante suit.
 
-### Paliers d'impôt et de plafond
+### Impôts et règles fiscales
 
-Sur la page Compta (lien **Paliers**) : une ligne par seuil, ajout et suppression libres. Deux paliers ne peuvent pas avoir le même seuil.
+Menu **Compta → Impôts**. Tout le calcul de l'impôt se règle là, sans toucher au code.
 
-- **Impôt** : les seuils se lisent **« jusqu'à »**, sur le solde après frais et salaires (D). Exemple : 10 000 → 5 %, 25 000 → 10 %. Avec D = 20 000, on est dans le palier « jusqu'à 25 000 » : impôt de 10 % sur les 20 000. Au-delà du dernier seuil, c'est le taux du dernier palier. Un seul taux s'applique à toute la base.
-- **Plafond de salaire** : les seuils se lisent **« à partir de »**, sur la base C. Sous le premier seuil, c'est la plus petite tranche qui s'applique.
+**Jeux de règles.** Chaque jeu a un nom et une **date d'entrée en vigueur**. Une semaine applique les règles en vigueur **à sa fin** (heure de coupure, ou maintenant si elle n'est pas coupée). Les semaines clôturées gardent leurs règles de l'époque.
+
+**Quand le système d'impôt du serveur change :**
+1. Cliquer **Préparer un changement** : les règles en vigueur sont copiées, avec une date d'effet au lundi suivant.
+2. Modifier la copie (nom, date, impôts), puis **Enregistrer les règles**.
+3. Vérifier avec la **Simulation** en bas de la page (semaine en cours, ou montants saisis à la main).
+4. Le jour venu, la nouvelle règle s'applique toute seule. Si elle tombe en pleine semaine, la vérification avant clôture le signale ; on peut choisir les règles d'une semaine précise dans son calcul (ligne « E. Impôt », liste « Règles »).
+
+**Ce qu'on règle pour chaque impôt :**
+- **La base** (somme imposée) : CA, CA des factures seul, bénéfice avant ou après salaires, compte avant frais (C), solde après frais (B), solde après frais et salaires (D)… ou une somme composée librement (chaque montant de la semaine : ajouté, retiré ou ignoré).
+- **La somme sur laquelle on lit le palier** : la même, ou une autre (ex. palier lu sur le CA, taux appliqué au bénéfice).
+- **Les seuils** : « jusqu'à » (premier seuil atteint) ou « à partir de » (dernier seuil dépassé).
+- **Le calcul** : un seul taux sur toute la base, ou **par tranches** (chaque tranche à son taux).
+- **Hors barème** : au-delà du dernier seuil « jusqu'à » (ou sous le premier « à partir de ») : taux le plus proche, ou 0 %.
+- **Les paliers** : seuil, taux, et un **montant fixe** facultatif (forfait).
+- **Options** : abattement, impôt minimum (éventuellement dû même sans bénéfice), impôt maximum, arrondi (au plus proche, au-dessus, en dessous ; au dollar, à 10, 100 ou 1 000 $).
+
+On peut avoir **plusieurs impôts** (ex. une taxe sur le CA et un impôt sur le bénéfice) : ils se calculent dans l'ordre et s'additionnent ; un impôt peut déduire ceux placés au-dessus. Un impôt peut être désactivé sans être supprimé.
+
+**Plafond de salaire.** Dans les règles : la somme sur laquelle on lit le palier (C par défaut), « à partir de » ou « jusqu'à », et hors barème (palier le plus proche, pas de plafond, ou plafond à 0). Les **montants** par niveau se règlent dans **Paliers de plafond** sur la page Compta. Deux paliers ne peuvent pas avoir le même seuil.
+
+**Formulaire d'impôts.** Les champs en couleur en haut de la Compta (libellé, aide, montant) se règlent aussi dans les règles : ajout, retrait, ordre.
+
+Tout est tracé dans le journal et annulable ; un jeu de règles supprimé va à la corbeille.
 
 ---
 
